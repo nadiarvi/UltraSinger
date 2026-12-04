@@ -18,3 +18,6 @@ output
 
 # evaluation resources
 /evaluation
+# local song inputs
+/input
+/songs.txt
