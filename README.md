@@ -253,6 +253,11 @@ With `--riff_mode`, syllables split at SOME's note boundaries. Use
 `--skip_cache_some` to force fresh inference. Output folders are tagged `[SwiftF0]`
 or `[SOME]`, so the two versions of a song remain side by side.
 
+> [!NOTE]
+> Compared by ear with SwiftF0, SOME matches the sung pitch more closely. It sometimes
+> detects extra notes that are not sung, and the note granularity can be uneven: notes
+> are split or merged at points that don't match the phrasing.
+
 ### 👄 Separation
 
 The vocals are separated from the audio before they are passed to the models. If problems occur with this,
