@@ -85,7 +85,11 @@ def __start_download(ydl_opts, url: str) -> None:
             raise Exception("Download failed with error: " + str(errors))
 
 
-def download_from_youtube(input_url: str, output_folder_path: str, cookiefile: str = None) -> tuple[str, str, str, MediaInfo]:
+def download_from_youtube(
+        input_url: str,
+        output_folder_path: str,
+        cookiefile: str = None,
+        pitch_method: str = None) -> tuple[str, str, str, MediaInfo]:
     """Download from YouTube"""
     (artist, title) = get_youtube_title(input_url, cookiefile)
 
@@ -93,7 +97,12 @@ def download_from_youtube(input_url: str, output_folder_path: str, cookiefile: s
     song_info = search_musicbrainz(title, artist)
 
     basename_without_ext = sanitize_filename(f"{song_info.artist} - {song_info.title}")
-    song_output = os.path.join(output_folder_path, basename_without_ext)
+    song_folder_name = (
+        f"{basename_without_ext} [{pitch_method}]"
+        if pitch_method
+        else basename_without_ext
+    )
+    song_output = os.path.join(output_folder_path, song_folder_name)
     song_output = get_unused_song_output_dir(song_output)
     os_helper.create_folder(song_output)
 

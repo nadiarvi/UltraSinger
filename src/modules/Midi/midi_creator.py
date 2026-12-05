@@ -17,6 +17,7 @@ from modules.console_colors import (
 )
 from modules.Ultrastar.ultrastar_txt import UltrastarTxtValue
 from modules.Pitcher.pitched_data import PitchedData
+from modules.Pitcher.some_pitcher import SomeNote
 from modules.Audio.key_detector import quantize_note_to_key
 
 def create_midi_instrument(midi_segments: list[MidiSegment]) -> object:
@@ -211,6 +212,84 @@ def create_midi_segments_from_transcribed_data(transcribed_data: list[Transcribe
         midi_segments = create_midi_notes_from_pitched_data(start_times, end_times, words,
                                                             pitched_data, allowed_notes)
         return midi_segments
+
+
+def create_midi_segments_from_some_notes(
+    transcribed_data: list[TranscribedData],
+    some_notes: list[SomeNote],
+    allowed_notes: set[str] = None,
+    tuning_offset: float = 0.0,
+) -> list[MidiSegment]:
+    """Map each lyric segment to the best overlapping SOME note."""
+    print(f"{ULTRASINGER_HEAD} Creating midi_segments")
+    ordered_notes = sorted(some_notes, key=lambda note: note.start)
+    midi_segments: list[MidiSegment] = []
+
+    for syllable in transcribed_data:
+        overlapping_notes = [
+            (
+                min(syllable.end, note.end)
+                - max(syllable.start, note.start),
+                note,
+            )
+            for note in ordered_notes
+            if min(syllable.end, note.end)
+            - max(syllable.start, note.start) > 0
+        ]
+
+        selected_note = None
+        if overlapping_notes:
+            selected_note = max(overlapping_notes, key=lambda item: item[0])[1]
+        else:
+            nearby_notes = [
+                (distance, note)
+                for note in ordered_notes
+                if (
+                    distance := _some_note_interval_distance(
+                        syllable.start, syllable.end, note
+                    )
+                ) <= 0.150
+            ]
+            if nearby_notes:
+                selected_note = min(nearby_notes, key=lambda item: item[0])[1]
+
+        if selected_note is not None:
+            note_name = librosa.midi_to_note(
+                int(round(selected_note.midi - tuning_offset))
+            )
+        elif midi_segments:
+            note_name = midi_segments[-1].note
+        elif ordered_notes:
+            nearest_note = min(
+                ordered_notes,
+                key=lambda note: _some_note_interval_distance(
+                    syllable.start, syllable.end, note
+                ),
+            )
+            note_name = librosa.midi_to_note(
+                int(round(nearest_note.midi - tuning_offset))
+            )
+        else:
+            note_name = "C4"
+
+        if allowed_notes is not None:
+            note_name = quantize_note_to_key(note_name, allowed_notes)
+        midi_segments.append(
+            MidiSegment(note_name, syllable.start, syllable.end, syllable.word)
+        )
+
+    return midi_segments
+
+
+def _some_note_interval_distance(
+    start: float, end: float, note: SomeNote
+) -> float:
+    """Return the gap between two intervals, or zero when they touch/overlap."""
+    if note.end < start:
+        return start - note.end
+    if note.start > end:
+        return note.start - end
+    return 0.0
 
 
 def create_repitched_midi_segments_from_ultrastar_txt(pitched_data: PitchedData, ultrastar_txt: UltrastarTxtValue) -> list[MidiSegment]:
