@@ -129,7 +129,14 @@ _Not all options working now!_
     --cache_override_path PATH
                             Cache root folder. Each input version uses its own subfolder.
     --plot                  Enable creation of plots. Plots are disabled by default.
-    --quantize_to_key       Quantize notes to detected musical key. Removes pitch slides and out-of-key notes. >> ((default) is enabled)
+    --riff_mode             Segment syllables at pitch changes to preserve riffs and melismas. Disabled by default.
+    --riff_min_note_ms      Minimum riff note duration in milliseconds >> ((default) is 60)
+    --tuning_correction     Correct detected pitch to concert tuning. Enabled by default in riff mode.
+    --disable_tuning_correction
+                            Disable automatic tuning correction.
+    --quantize_to_key       Quantize notes to the detected musical key. In riff mode this must be explicitly enabled.
+    --disable_quantize_to_key
+                            Disable musical-key quantization.
     --format_version        0.3.0|1.0.0|1.1.0|1.2.0 >> ((default) is 1.2.0)
     --musescore_path        path to MuseScore executable
     --keep_numbers          Transcribe numbers as digits and not words
@@ -235,12 +242,13 @@ you have the option to disable this function; in which case the original audio f
 
 ### 🎵 Key Quantization
 
-By default, UltraSinger quantizes all detected notes to the detected musical key of the song. This helps to:
+By default, UltraSinger quantizes detected notes to the song's detected musical key in normal mode. This helps to:
 * Remove pitch slides and vocal transitions between notes
 * Correct out-of-key notes from pitch detection errors
 
-If you want to keep the raw pitch detection without quantization, set `quantize_to_key = False`.
-For most songs  quantization should produces better results.
+Use `--disable_quantize_to_key` to keep raw pitch detection. Riff mode keeps raw pitches
+by default so chromatic and blue notes survive; add `--quantize_to_key` if quantization is
+desired together with `--riff_mode`.
 
 ### Sheet Music
 

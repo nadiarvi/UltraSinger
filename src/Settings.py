@@ -27,6 +27,10 @@ class Settings:
     interactive_mode: bool = False
     user_ffmpeg_path: str = ""
     quantize_to_key: bool = True
+    quantize_to_key_explicit: bool = False
+    riff_mode: bool = False
+    riff_min_note_ms: int = 60
+    tuning_correction: Optional[bool] = None
     metadata_source: str = "auto"
 
     # Process data paths

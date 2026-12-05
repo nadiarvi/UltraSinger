@@ -46,6 +46,12 @@ from modules.Pitcher.pitcher import (
     get_pitch_with_file,
 )
 from modules.Pitcher.pitched_data import PitchedData
+from modules.Pitcher.pitch_segmentation import (
+    apply_tuning_offset,
+    correct_octave_errors,
+    estimate_tuning_offset,
+    segment_pitch_frames,
+)
 from modules.Speech_Recognition.TranscriptionResult import TranscriptionResult
 from modules.Speech_Recognition.hyphenation import (
     hyphenate_each_word,
@@ -141,6 +147,23 @@ def remove_unecessary_punctuations(transcribed_data: list[TranscribedData]) -> N
         data.word = data.word.translate({ord(i): None for i in punctuation})
 
 
+def correct_tuning_if_enabled(pitched_data: PitchedData) -> PitchedData:
+    """Apply the configured tuning correction without changing cached data."""
+    enabled = (
+        settings.riff_mode
+        if settings.tuning_correction is None
+        else settings.tuning_correction
+    )
+    if not enabled:
+        return pitched_data
+
+    offset = estimate_tuning_offset(
+        pitched_data.frequencies, pitched_data.confidence
+    )
+    print(f"{ULTRASINGER_HEAD} Tuning offset: {offset * 100:+.0f} cents")
+    return apply_tuning_offset(pitched_data, offset)
+
+
 def run() -> tuple[str, Score, Score]:
     """The processing function of this program"""
     #List selected options (can add more later)
@@ -158,7 +181,9 @@ def run() -> tuple[str, Score, Score]:
         print(f"{ULTRASINGER_HEAD} {bright_green_highlighted('Option:')} {cyan_highlighted('Vocals will not be separated')}")
     if not settings.hyphenation:
         print(f"{ULTRASINGER_HEAD} {bright_green_highlighted('Option:')} {cyan_highlighted('Hyphenation will not be applied')}")
-    if settings.quantize_to_key:
+    if settings.quantize_to_key and (
+        not settings.riff_mode or settings.quantize_to_key_explicit
+    ):
         print(f"{ULTRASINGER_HEAD} {bright_green_highlighted('Option:')} {cyan_highlighted('Notes will be quantized to the detected musical key')}")
 
     process_data = InitProcessData()
@@ -187,8 +212,18 @@ def run() -> tuple[str, Score, Score]:
     if not settings.ignore_audio:
         TranscribeAudio(process_data)
 
-    # Split syllables into segments
-    if not settings.ignore_audio:
+    # Riff segmentation needs pitch frames before it can split syllables.
+    if settings.riff_mode and not settings.ignore_audio:
+        process_data.pitched_data = pitch_audio(process_data.process_data_paths)
+        process_data.pitched_data = correct_tuning_if_enabled(
+            process_data.pitched_data
+        )
+        process_data.transcribed_data = split_syllables_by_pitch_changes(
+            process_data.transcribed_data,
+            process_data.pitched_data,
+            settings.riff_min_note_ms,
+        )
+    elif not settings.ignore_audio:
         process_data.transcribed_data = split_syllables_into_segments(process_data.transcribed_data,
                                                                   process_data.media_info.bpm)
 
@@ -196,12 +231,19 @@ def run() -> tuple[str, Score, Score]:
     if settings.create_audio_chunks:
         create_audio_chunks(process_data)
 
-    # Pitch audio
-    process_data.pitched_data = pitch_audio(process_data.process_data_paths)
+    # Keep the existing split-before-pitch order outside riff mode.
+    if process_data.pitched_data is None:
+        process_data.pitched_data = pitch_audio(process_data.process_data_paths)
+        process_data.pitched_data = correct_tuning_if_enabled(
+            process_data.pitched_data
+        )
 
     # Allowed keys for quantization
     allowed_notes_for_key = None
-    if settings.quantize_to_key and not settings.ignore_audio:
+    quantize_notes = settings.quantize_to_key and (
+        not settings.riff_mode or settings.quantize_to_key_explicit
+    )
+    if quantize_notes and not settings.ignore_audio:
         allowed_notes_for_key = get_allowed_notes_for_key(detected_key, detected_mode)
 
     # Create Midi_Segments
@@ -215,11 +257,17 @@ def run() -> tuple[str, Score, Score]:
         process_data.midi_segments = create_repitched_midi_segments_from_ultrastar_txt(process_data.pitched_data,
                                                                                        process_data.parsed_file)
 
+    if settings.riff_mode and not settings.ignore_audio:
+        clean_up_riff_octave_errors(
+            process_data.midi_segments, process_data.transcribed_data
+        )
+
     # Merge syllable segments
     if not settings.ignore_audio:
         process_data.midi_segments, process_data.transcribed_data = merge_syllable_segments(process_data.midi_segments,
                                                                                         process_data.transcribed_data,
-                                                                                        process_data.media_info.bpm)
+                                                                                        process_data.media_info.bpm,
+                                                                                        settings.riff_mode)
 
     # Create plot
     if settings.create_plot:
@@ -318,14 +366,80 @@ def split_syllables_into_segments(
     return new_data
 
 
+def split_syllables_by_pitch_changes(
+        transcribed_data: list[TranscribedData],
+        pitched_data: PitchedData,
+        min_note_ms: int) -> list[TranscribedData]:
+    """Create lyric segments from stable pitch runs within each syllable."""
+    new_data = []
+
+    for data in transcribed_data:
+        pitch_runs = segment_pitch_frames(
+            pitched_data.times,
+            pitched_data.frequencies,
+            pitched_data.confidence,
+            data.start,
+            data.end,
+            min_note_ms,
+        )
+        if len(pitch_runs) <= 1:
+            new_data.append(data)
+            continue
+
+        has_space = str(data.word).endswith(" ")
+        first_segment = copy.deepcopy(data)
+        first_segment.end = pitch_runs[0][1]
+        if has_space:
+            first_segment.word = first_segment.word[:-1]
+        first_segment.is_hyphen = True
+        first_segment.is_word_end = False
+        new_data.append(first_segment)
+
+        for start, end, _note in pitch_runs[1:]:
+            segment = TranscribedData()
+            segment.word = "~"
+            segment.start = start
+            segment.end = end
+            segment.is_hyphen = True
+            segment.is_word_end = False
+            new_data.append(segment)
+
+        if has_space:
+            new_data[-1].word += " "
+            new_data[-1].is_word_end = True
+
+    return new_data
+
+
+def clean_up_riff_octave_errors(
+        midi_segments: list[MidiSegment],
+        transcribed_data: list[TranscribedData]) -> None:
+    """Correct isolated octave outliers bounded by notes in the same word."""
+    midi_notes = []
+    for segment in midi_segments:
+        try:
+            midi_notes.append(float(librosa.note_to_midi(segment.note)))
+        except (TypeError, ValueError):
+            midi_notes.append(None)
+
+    corrected_notes = correct_octave_errors(
+        midi_notes, [data.is_word_end for data in transcribed_data]
+    )
+    for segment, original_note, corrected_note in zip(
+            midi_segments, midi_notes, corrected_notes):
+        if corrected_note is not None and corrected_note != original_note:
+            segment.note = librosa.midi_to_note(int(corrected_note))
+
+
 def merge_syllable_segments(midi_segments: list[MidiSegment],
                             transcribed_data: list[TranscribedData],
-                            real_bpm: float) -> tuple[list[MidiSegment], list[TranscribedData]]:
+                            real_bpm: float,
+                            riff_mode: bool = False) -> tuple[list[MidiSegment], list[TranscribedData]]:
     """Merge sub-segments of a syllable where the pitch is the same
 
     This function handles three cases:
     1. Merge consecutive ~ segments with the SAME pitch (same note held)
-    2. Detect and merge SLIDES: short ~ segments with ±1-2 semitone jumps between syllables
+    2. Outside riff mode, merge SLIDES: short ~ segments with ±1-2 semitone jumps
     3. Merge ANY consecutive segments (including regular syllables) with the SAME pitch into one word
     """
 
@@ -352,7 +466,7 @@ def merge_syllable_segments(midi_segments: list[MidiSegment],
 
         # Slide detection: Detect short ~ segments with small pitch jumps
         is_potential_slide = False
-        if i > 0 and is_tilde_segment:
+        if not riff_mode and i > 0 and is_tilde_segment:
             duration = data.end - data.start
 
             # Calculate pitch jump in semitones
@@ -899,8 +1013,20 @@ def init_settings(argv: list[str]) -> Settings:
             settings.cookiefile = arg
         elif opt in ("--interactive"):
             settings.interactive_mode = True
+        elif opt in ("--riff_mode"):
+            settings.riff_mode = True
+        elif opt in ("--riff_min_note_ms"):
+            settings.riff_min_note_ms = int(arg)
+        elif opt in ("--tuning_correction"):
+            settings.tuning_correction = True
+        elif opt in ("--disable_tuning_correction"):
+            settings.tuning_correction = False
         elif opt in ("--quantize_to_key"):
-            settings.quantize_to_key = arg
+            settings.quantize_to_key = True
+            settings.quantize_to_key_explicit = True
+        elif opt in ("--disable_quantize_to_key"):
+            settings.quantize_to_key = False
+            settings.quantize_to_key_explicit = False
         elif opt in ("--ffmpeg"):
             settings.user_ffmpeg_path = arg
         elif opt in ("--metadata_source"):
@@ -949,7 +1075,12 @@ def arg_options():
         "musescore_path=",
         "cache_override_path=",
         "keep_numbers",
+        "riff_mode",
+        "riff_min_note_ms=",
+        "tuning_correction",
+        "disable_tuning_correction",
         "quantize_to_key",
+        "disable_quantize_to_key",
         "interactive",
         "cookiefile=",
         "ffmpeg=",

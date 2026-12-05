@@ -56,7 +56,14 @@ def print_help() -> None:
     --cache_override_path PATH
                             Cache root folder. Each input version uses its own subfolder.
     --plot                  Enable creation of plots. Plots are disabled by default.
-    --quantize_to_key       Quantize notes to the detected musical key. This removes slides and out-of-key notes.
+    --riff_mode             Segment syllables at pitch changes to preserve riffs and melismas. Disabled by default.
+    --riff_min_note_ms      Minimum riff note duration in milliseconds >> ((default) is 60)
+    --tuning_correction     Correct detected pitch to concert tuning. Enabled by default in riff mode.
+    --disable_tuning_correction
+                            Disable automatic tuning correction.
+    --quantize_to_key       Quantize notes to the detected musical key. In riff mode this must be explicitly enabled.
+    --disable_quantize_to_key
+                            Disable musical-key quantization.
     --format_version        0.3.0|1.0.0|1.1.0|1.2.0 >> ((default) is 1.2.0)
     --musescore_path        path to MuseScore executable
     --keep_numbers          Transcribe numbers as digits and not words
