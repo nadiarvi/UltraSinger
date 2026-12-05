@@ -258,6 +258,9 @@ or `[SOME]`, so the two versions of a song remain side by side.
 > detects extra notes that are not sung, and the note granularity can be uneven: notes
 > are split or merged at points that don't match the phrasing. Both problems show up most
 > where the pitch changes quickly and continuously, such as runs, riffs and slides.
+>
+> SwiftF0 (the default) is less accurate on pitch, but it places note start and end
+> times about as well as SOME.
 
 ### 👄 Separation
 
