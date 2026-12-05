@@ -256,7 +256,8 @@ or `[SOME]`, so the two versions of a song remain side by side.
 > [!NOTE]
 > Compared by ear with SwiftF0, SOME matches the sung pitch more closely. It sometimes
 > detects extra notes that are not sung, and the note granularity can be uneven: notes
-> are split or merged at points that don't match the phrasing.
+> are split or merged at points that don't match the phrasing. Both problems show up most
+> where the pitch changes quickly and continuously, such as runs, riffs and slides.
 
 ### 👄 Separation
 
