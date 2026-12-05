@@ -120,6 +120,9 @@ _Not all options working now!_
     --whisper_compute_type  Change to "int8" if low on GPU mem (may reduce accuracy) >> ((default) is "float16" for cuda devices, "int8" for cpu)
     --keep_numbers          Numbers will be transcribed as numerics instead of as words
 
+    [pitcher]
+    --pitcher               swiftf0|some >> ((default) is swiftf0)
+
     [extra]
     --disable_hyphenation   Disable word hyphenation. Hyphenation is enabled by default.
     --disable_separation    Disable track separation. Track separation is enabled by default.
@@ -131,6 +134,10 @@ _Not all options working now!_
     --plot                  Enable creation of plots. Plots are disabled by default.
     --riff_mode             Segment syllables at pitch changes to preserve riffs and melismas. Disabled by default.
     --riff_min_note_ms      Minimum riff note duration in milliseconds >> ((default) is 60)
+    --some_repo PATH        SOME repository directory (required with --pitcher some).
+    --some_model PATH       SOME checkpoint path (required with --pitcher some).
+    --some_python PATH      Python executable in SOME's own environment (required with --pitcher some).
+    --skip_cache_some       Run SOME again instead of reusing cached notes.
     --tuning_correction     Correct detected pitch to concert tuning. Enabled by default in riff mode.
     --disable_tuning_correction
                             Disable automatic tuning correction.
@@ -230,6 +237,21 @@ starts at the place or is heard. To disable:
 Pitching is done with the `SwiftF0` model, which is faster and more accurate than CREPE.
 SwiftF0 automatically detects pitch frequencies between 46.875 Hz (G1) and 2093.75 Hz (C7).
 UltraSinger uses 60hz and 400hz
+
+#### SOME
+
+[SOME](https://github.com/openvpi/SOME) can be selected as an opt-in note source,
+while SwiftF0 still supplies plots, key detection, and tuning analysis. Because SOME's
+dependencies conflict with UltraSinger's, install it in a separate environment and pass
+that environment's Python executable together with the repository and checkpoint:
+
+```commandline
+-i XYZ --pitcher some --some_repo /path/to/SOME --some_model /path/to/model.ckpt --some_python /path/to/some-venv/bin/python
+```
+
+With `--riff_mode`, syllables split at SOME's note boundaries. Use
+`--skip_cache_some` to force fresh inference. Output folders are tagged `[SwiftF0]`
+or `[SOME]`, so the two versions of a song remain side by side.
 
 ### 👄 Separation
 

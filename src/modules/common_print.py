@@ -43,9 +43,8 @@ def print_help() -> None:
     --keep_numbers          Numbers will be transcribed as numerics instead of as words >> True|False >> ((default) is False)
     
     [pitcher]
-    # Default is crepe
-    --crepe            tiny|full >> ((default) is full)
-    --crepe_step_size  unit is miliseconds >> ((default) is 10)
+    # Default is SwiftF0
+    --pitcher               swiftf0|some >> ((default) is swiftf0)
     
     [extra]
     --disable_hyphenation   Disable word hyphenation. Hyphenation is enabled by default.
@@ -58,6 +57,10 @@ def print_help() -> None:
     --plot                  Enable creation of plots. Plots are disabled by default.
     --riff_mode             Segment syllables at pitch changes to preserve riffs and melismas. Disabled by default.
     --riff_min_note_ms      Minimum riff note duration in milliseconds >> ((default) is 60)
+    --some_repo PATH        SOME repository directory (required with --pitcher some).
+    --some_model PATH       SOME checkpoint path (required with --pitcher some).
+    --some_python PATH      Python executable in SOME's own environment (required with --pitcher some).
+    --skip_cache_some       Run SOME again instead of reusing cached notes.
     --tuning_correction     Correct detected pitch to concert tuning. Enabled by default in riff mode.
     --disable_tuning_correction
                             Disable automatic tuning correction.

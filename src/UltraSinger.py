@@ -36,6 +36,7 @@ from modules.console_colors import (
     bright_green_highlighted,
 )
 from modules.Midi.midi_creator import (
+    create_midi_segments_from_some_notes,
     create_midi_segments_from_transcribed_data,
     create_repitched_midi_segments_from_ultrastar_txt,
     create_midi_file,
@@ -46,6 +47,11 @@ from modules.Pitcher.pitcher import (
     get_pitch_with_file,
 )
 from modules.Pitcher.pitched_data import PitchedData
+from modules.Pitcher.some_pitcher import (
+    SomeNote,
+    get_notes_with_some,
+    some_split_points,
+)
 from modules.Pitcher.pitch_segmentation import (
     apply_tuning_offset,
     correct_octave_errors,
@@ -147,21 +153,40 @@ def remove_unecessary_punctuations(transcribed_data: list[TranscribedData]) -> N
         data.word = data.word.translate({ord(i): None for i in punctuation})
 
 
-def correct_tuning_if_enabled(pitched_data: PitchedData) -> PitchedData:
-    """Apply the configured tuning correction without changing cached data."""
-    enabled = (
+def tuning_correction_enabled() -> bool:
+    """Return whether tuning correction is enabled for the current settings."""
+    return (
         settings.riff_mode
         if settings.tuning_correction is None
         else settings.tuning_correction
     )
-    if not enabled:
-        return pitched_data
 
-    offset = estimate_tuning_offset(
+
+def get_tuning_offset_if_enabled(pitched_data: PitchedData) -> float:
+    """Estimate tuning once from uncorrected SwiftF0 frames when enabled."""
+    if not tuning_correction_enabled():
+        return 0.0
+    return estimate_tuning_offset(
         pitched_data.frequencies, pitched_data.confidence
     )
-    print(f"{ULTRASINGER_HEAD} Tuning offset: {offset * 100:+.0f} cents")
-    return apply_tuning_offset(pitched_data, offset)
+
+
+def correct_tuning_if_enabled(
+        pitched_data: PitchedData,
+        tuning_offset: float | None = None) -> PitchedData:
+    """Apply the configured tuning correction without changing cached data."""
+    if not tuning_correction_enabled():
+        return pitched_data
+
+    if tuning_offset is None:
+        tuning_offset = estimate_tuning_offset(
+            pitched_data.frequencies, pitched_data.confidence
+        )
+    print(
+        f"{ULTRASINGER_HEAD} Tuning offset: "
+        f"{tuning_offset * 100:+.0f} cents"
+    )
+    return apply_tuning_offset(pitched_data, tuning_offset)
 
 
 def run() -> tuple[str, Score, Score]:
@@ -185,8 +210,12 @@ def run() -> tuple[str, Score, Score]:
         not settings.riff_mode or settings.quantize_to_key_explicit
     ):
         print(f"{ULTRASINGER_HEAD} {bright_green_highlighted('Option:')} {cyan_highlighted('Notes will be quantized to the detected musical key')}")
+    if settings.pitcher == "some":
+        print(f"{ULTRASINGER_HEAD} {bright_green_highlighted('Option:')} {cyan_highlighted('SOME will be used as the note-pitch source')}")
 
     process_data = InitProcessData()
+    some_notes = None
+    tuning_offset = 0.0
 
     process_data.process_data_paths.cache_folder_path = os_helper.get_cache_folder_path(
         settings.cache_override_path,
@@ -214,15 +243,31 @@ def run() -> tuple[str, Score, Score]:
 
     # Riff segmentation needs pitch frames before it can split syllables.
     if settings.riff_mode and not settings.ignore_audio:
-        process_data.pitched_data = pitch_audio(process_data.process_data_paths)
+        uncorrected_pitched_data = pitch_audio(process_data.process_data_paths)
+        tuning_offset = get_tuning_offset_if_enabled(uncorrected_pitched_data)
         process_data.pitched_data = correct_tuning_if_enabled(
-            process_data.pitched_data
+            uncorrected_pitched_data, tuning_offset
         )
-        process_data.transcribed_data = split_syllables_by_pitch_changes(
-            process_data.transcribed_data,
-            process_data.pitched_data,
-            settings.riff_min_note_ms,
-        )
+        if settings.pitcher == "some":
+            some_notes = get_notes_with_some(
+                process_data.process_data_paths.processing_audio_path,
+                process_data.process_data_paths.cache_folder_path,
+                settings.some_python,
+                settings.some_repo,
+                settings.some_model,
+                settings.skip_cache_some,
+            )
+            process_data.transcribed_data = split_syllables_by_some_notes(
+                process_data.transcribed_data,
+                some_notes,
+                settings.riff_min_note_ms,
+            )
+        else:
+            process_data.transcribed_data = split_syllables_by_pitch_changes(
+                process_data.transcribed_data,
+                process_data.pitched_data,
+                settings.riff_min_note_ms,
+            )
     elif not settings.ignore_audio:
         process_data.transcribed_data = split_syllables_into_segments(process_data.transcribed_data,
                                                                   process_data.media_info.bpm)
@@ -233,9 +278,24 @@ def run() -> tuple[str, Score, Score]:
 
     # Keep the existing split-before-pitch order outside riff mode.
     if process_data.pitched_data is None:
-        process_data.pitched_data = pitch_audio(process_data.process_data_paths)
+        uncorrected_pitched_data = pitch_audio(process_data.process_data_paths)
+        tuning_offset = get_tuning_offset_if_enabled(uncorrected_pitched_data)
         process_data.pitched_data = correct_tuning_if_enabled(
-            process_data.pitched_data
+            uncorrected_pitched_data, tuning_offset
+        )
+
+    if (
+        settings.pitcher == "some"
+        and not settings.ignore_audio
+        and some_notes is None
+    ):
+        some_notes = get_notes_with_some(
+            process_data.process_data_paths.processing_audio_path,
+            process_data.process_data_paths.cache_folder_path,
+            settings.some_python,
+            settings.some_repo,
+            settings.some_model,
+            settings.skip_cache_some,
         )
 
     # Allowed keys for quantization
@@ -248,11 +308,19 @@ def run() -> tuple[str, Score, Score]:
 
     # Create Midi_Segments
     if not settings.ignore_audio:
-        process_data.midi_segments = create_midi_segments_from_transcribed_data(
-            process_data.transcribed_data,
-            process_data.pitched_data,
-            allowed_notes_for_key
-        )
+        if settings.pitcher == "some":
+            process_data.midi_segments = create_midi_segments_from_some_notes(
+                process_data.transcribed_data,
+                some_notes,
+                allowed_notes_for_key,
+                tuning_offset,
+            )
+        else:
+            process_data.midi_segments = create_midi_segments_from_transcribed_data(
+                process_data.transcribed_data,
+                process_data.pitched_data,
+                allowed_notes_for_key
+            )
     else:
         process_data.midi_segments = create_repitched_midi_segments_from_ultrastar_txt(process_data.pitched_data,
                                                                                        process_data.parsed_file)
@@ -396,6 +464,46 @@ def split_syllables_by_pitch_changes(
         new_data.append(first_segment)
 
         for start, end, _note in pitch_runs[1:]:
+            segment = TranscribedData()
+            segment.word = "~"
+            segment.start = start
+            segment.end = end
+            segment.is_hyphen = True
+            segment.is_word_end = False
+            new_data.append(segment)
+
+        if has_space:
+            new_data[-1].word += " "
+            new_data[-1].is_word_end = True
+
+    return new_data
+
+
+def split_syllables_by_some_notes(
+        transcribed_data: list[TranscribedData],
+        some_notes: list[SomeNote],
+        min_note_ms: int) -> list[TranscribedData]:
+    """Create lyric segments from SOME note starts within each syllable."""
+    new_data = []
+
+    for data in transcribed_data:
+        pieces = some_split_points(
+            data.start, data.end, some_notes, min_note_ms
+        )
+        if len(pieces) <= 1:
+            new_data.append(data)
+            continue
+
+        has_space = str(data.word).endswith(" ")
+        first_segment = copy.deepcopy(data)
+        first_segment.end = pieces[0][1]
+        if has_space:
+            first_segment.word = first_segment.word[:-1]
+        first_segment.is_hyphen = True
+        first_segment.is_word_end = False
+        new_data.append(first_segment)
+
+        for start, end in pieces[1:]:
             segment = TranscribedData()
             segment.word = "~"
             segment.start = start
@@ -586,7 +694,11 @@ def InitProcessData():
             audio_file_path,
             ultrastar_class,
             audio_extension,
-        ) = parse_ultrastar_txt(settings.input_file_path, settings.output_folder_path)
+        ) = parse_ultrastar_txt(
+            settings.input_file_path,
+            settings.output_folder_path,
+            pitch_method_label(settings.pitcher),
+        )
         process_data = from_ultrastar_txt(ultrastar_class)
         process_data.basename = basename
         process_data.process_data_paths.audio_output_file_path = audio_file_path
@@ -603,7 +715,12 @@ def InitProcessData():
             settings.output_folder_path,
             process_data.process_data_paths.audio_output_file_path,
             process_data.media_info
-        ) = download_from_youtube(settings.input_file_path, settings.output_folder_path, settings.cookiefile)
+        ) = download_from_youtube(
+            settings.input_file_path,
+            settings.output_folder_path,
+            settings.cookiefile,
+            pitch_method_label(settings.pitcher),
+        )
     else:
         # Audio/Video File
         print(f"{ULTRASINGER_HEAD} {gold_highlighted('Full Automatic Mode')}")
@@ -818,7 +935,10 @@ def infos_from_audio_video_input_file() -> tuple[str, str, str, MediaInfo]:
 
     basename_without_ext = os_helper.sanitize_filename(f"{song_info.artist} - {song_info.title}")
 
-    song_folder_output_path = os.path.join(settings.output_folder_path, basename_without_ext)
+    song_folder_output_path = os.path.join(
+        settings.output_folder_path,
+        song_output_folder_name(basename_without_ext, settings.pitcher),
+    )
     song_folder_output_path = get_unused_song_output_dir(song_folder_output_path)
     os_helper.create_folder(song_folder_output_path)
 
@@ -864,6 +984,16 @@ def infos_from_audio_video_input_file() -> tuple[str, str, str, MediaInfo]:
             video_extension=video_ext
         ),
     )
+
+
+def pitch_method_label(pitcher: str) -> str:
+    """Return the display label used to distinguish song output folders."""
+    return "SOME" if pitcher == "some" else "SwiftF0"
+
+
+def song_output_folder_name(basename: str, pitcher: str) -> str:
+    """Build a method-tagged folder name without changing output filenames."""
+    return f"{basename} [{pitch_method_label(pitcher)}]"
 
 
 def pitch_audio(
@@ -1017,6 +1147,22 @@ def init_settings(argv: list[str]) -> Settings:
             settings.riff_mode = True
         elif opt in ("--riff_min_note_ms"):
             settings.riff_min_note_ms = int(arg)
+        elif opt in ("--pitcher"):
+            if arg not in ("swiftf0", "some"):
+                print(
+                    f"{ULTRASINGER_HEAD} {red_highlighted('Error: Pitcher')} "
+                    f"{blue_highlighted(arg)} {red_highlighted('is not supported. Use swiftf0|some.')}"
+                )
+                sys.exit(1)
+            settings.pitcher = arg
+        elif opt in ("--some_model"):
+            settings.some_model = arg
+        elif opt in ("--some_repo"):
+            settings.some_repo = arg
+        elif opt in ("--some_python"):
+            settings.some_python = arg
+        elif opt in ("--skip_cache_some"):
+            settings.skip_cache_some = True
         elif opt in ("--tuning_correction"):
             settings.tuning_correction = True
         elif opt in ("--disable_tuning_correction"):
@@ -1036,6 +1182,22 @@ def init_settings(argv: list[str]) -> Settings:
                 )
                 sys.exit(1)
             settings.metadata_source = arg
+    if settings.pitcher == "some":
+        missing_some_options = [
+            option
+            for option, value in (
+                ("--some_repo", settings.some_repo),
+                ("--some_model", settings.some_model),
+                ("--some_python", settings.some_python),
+            )
+            if not value
+        ]
+        if missing_some_options:
+            print(
+                f"{ULTRASINGER_HEAD} {red_highlighted('Error: SOME requires')} "
+                f"{blue_highlighted(', '.join(missing_some_options))}"
+            )
+            sys.exit(1)
     if settings.output_folder_path == "":
         if settings.input_file_path.startswith("https:"):
             dirname = os.getcwd()
@@ -1077,6 +1239,11 @@ def arg_options():
         "keep_numbers",
         "riff_mode",
         "riff_min_note_ms=",
+        "pitcher=",
+        "some_model=",
+        "some_repo=",
+        "some_python=",
+        "skip_cache_some",
         "tuning_correction",
         "disable_tuning_correction",
         "quantize_to_key",

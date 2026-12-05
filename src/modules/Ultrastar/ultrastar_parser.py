@@ -84,7 +84,10 @@ def parse(input_file: str) -> UltrastarTxtValue:
     return ultrastar_class
 
 
-def parse_ultrastar_txt(input_file_path: str, output_folder_path: str) -> tuple[str, str, str, UltrastarTxtValue, str]:
+def parse_ultrastar_txt(
+        input_file_path: str,
+        output_folder_path: str,
+        pitch_method: str = None) -> tuple[str, str, str, UltrastarTxtValue, str]:
     """Parse Ultrastar txt"""
     ultrastar_class = parse(input_file_path)
 
@@ -101,10 +104,12 @@ def parse_ultrastar_txt(input_file_path: str, output_folder_path: str) -> tuple[
     _, audio_ext_with_dot = os.path.splitext(ultrastar_mp3_name)
     audio_ext = audio_ext_with_dot.lstrip('.')
 
-    song_output = os.path.join(
-        output_folder_path,
-        ultrastar_class.artist.strip() + " - " + ultrastar_class.title.strip(),
+    song_folder_name = (
+        ultrastar_class.artist.strip() + " - " + ultrastar_class.title.strip()
     )
+    if pitch_method:
+        song_folder_name += f" [{pitch_method}]"
+    song_output = os.path.join(output_folder_path, song_folder_name)
 
     # todo: get_unused_song_output_dir should be in the runner
     song_output = get_unused_song_output_dir(str(song_output))
